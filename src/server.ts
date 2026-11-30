@@ -366,6 +366,9 @@ function buildServer(user: AuthedUser): McpServer {
     }
   );
 
+  // Rep tools (list_reps, send_as_rep, rep_send_log) only for REP_SEND_AS_USERS.
+  if (maySendAsReps(user.email)) registerRepTools(server, user);
+
   return server;
 }
 
