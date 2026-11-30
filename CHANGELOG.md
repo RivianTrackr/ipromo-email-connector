@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 All dates are UTC; this is an internal service without tagged releases.
 
+## [0.6.1] - 2026-11-30
+
+### Fixed
+- **The rep tools never showed up.** `list_reps`, `send_as_rep` and `rep_send_log` were defined
+  in 0.6.0 but never registered on the MCP server, so even `REP_SEND_AS_USERS` saw only
+  `send_email`. They're now registered for those users. `noUnusedLocals` is on so an unused
+  function like that fails the build.
+
 ## [0.6.0] - 2026-11-18
 
 ### Added
