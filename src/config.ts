@@ -87,6 +87,16 @@ export const config = {
     syncHours: Number(process.env.REPS_SYNC_HOURS ?? 24),
   },
 
+  // Signed-in users whose own send_email mail goes out from their M365 mailbox
+  // through Graph instead of SendGrid (comma-separated). Their mailbox must be
+  // in the reps group, which the Exchange application access policy allows.
+  // If Graph refuses a message (too big, mailbox not allowed, outage), that
+  // message falls back to SendGrid so nothing is lost.
+  graphSendUsers: (process.env.SEND_VIA_GRAPH_USERS ?? "")
+    .split(",")
+    .map((u) => u.trim().toLowerCase())
+    .filter(Boolean),
+
   // HubSpot private app token (scopes: crm.objects.contacts.read,
   // crm.objects.contacts.write, crm.objects.owners.read, sales-email-read).
   // Unset = rep sends are not logged to HubSpot.
