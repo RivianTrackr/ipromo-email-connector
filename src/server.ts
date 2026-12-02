@@ -16,7 +16,7 @@ import {
 } from "./auth.js";
 import { renderImageTokens, sendOne, type OutgoingMessage, type SendResult } from "./email.js";
 import { fetchInlineImages } from "./images.js";
-import { sendMailAs } from "./graph.js";
+import { graphConfigured, sendMailAs } from "./graph.js";
 import { hubspotConfigured, logToHubspot } from "./hubspot.js";
 import { maySendAsReps, repList, resolveRep, startRepSync } from "./reps.js";
 import { appendSignature, signatureHtml } from "./signature.js";
@@ -82,7 +82,7 @@ const sendEmailInput = {
 };
 
 type MessageInput = z.infer<typeof message>;
-type BatchResult = { to: string[]; subject: string } & SendResult;
+type BatchResult = { to: string[]; subject: string; via?: "sendgrid" | "graph" } & SendResult;
 
 /**
  * Send a batch as `fromEmail`: caps, server-side image inlining, SendGrid, and
@@ -93,7 +93,8 @@ async function sendBatch(
   fromEmail: string,
   fromName: string | undefined,
   batch: MessageInput[],
-  sentBy?: string
+  sentBy?: string,
+  viaGraph = false
 ): Promise<BatchResult[]> {
   assertUnderCaps(fromEmail, batch.length);
 
@@ -120,7 +121,32 @@ async function sendBatch(
         r = { status: "error", error: err instanceof Error ? err.message : "image fetch failed" };
       }
     }
+    let via: "sendgrid" | "graph" = "sendgrid";
+    let graphError: string | undefined;
+    if (!r && viaGraph) {
+      // Straight from the sender's own M365 mailbox: lands with Microsoft's
+      // reputation instead of SendGrid's IP, and a copy goes to Sent Items.
+      const om = msg as OutgoingMessage;
+      try {
+        await sendMailAs(fromEmail, {
+          to: om.to,
+          cc: om.cc,
+          bcc: om.bcc,
+          replyTo: om.replyTo,
+          subject: om.subject,
+          html: renderImageTokens(om.html, om.attachments, om.inlineImageMeta),
+          attachments: om.attachments,
+        });
+        r = { status: "sent" };
+        via = "graph";
+      } catch (err) {
+        // Fall back to SendGrid for this message rather than fail it.
+        graphError = err instanceof Error ? err.message : "Microsoft send failed";
+        console.warn(`Graph send for ${fromEmail} failed, using SendGrid: ${graphError}`);
+      }
+    }
     r ??= await sendOne(fromEmail, fromName, msg as OutgoingMessage);
+    if (graphError && r.status === "error") r.error = `${r.error} (Microsoft: ${graphError})`;
     recordSend({
       ts: new Date().toISOString(),
       senderEmail: fromEmail,
@@ -130,11 +156,13 @@ async function sendBatch(
       status: r.status,
       sendgridId: r.sendgridId,
       error: r.error,
+      via,
     });
     results.push({
       to: m.to.map((t) => t.email),
       subject: m.subject,
       status: r.status,
+      via,
       sendgridId: r.sendgridId,
       error: r.error,
     });
@@ -343,11 +371,14 @@ function buildServer(user: AuthedUser): McpServer {
         throw new Error(`You can't send as ${fromEmail}. Leave out 'from' to send as yourself.`);
       }
       const shared = fromEmail !== user.email;
+      const viaGraph =
+        !shared && graphConfigured() && config.graphSendUsers.includes(user.email.toLowerCase());
       const results = await sendBatch(
         fromEmail,
         from?.name,
         messages,
-        shared ? user.email : undefined
+        shared ? user.email : undefined,
+        viaGraph
       );
 
       const sent = results.filter((r) => r.status === "sent").length;
